@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>總監的莫比烏斯結界 The Director's Loop</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #1a1a2e;
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+            width: 360px;
+            height: 540px;
+            background: #161625;
+            border: 4px solid #4e54c8;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #111122, #1a1a3a);
+        }
+        .ui-layer {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            right: 10px;
+            display: flex;
+            justify-content: space-between;
+            font-family: monospace;
+            font-size: 16px;
+            pointer-events: none;
+            text-shadow: 2px 2px 0px #000;
+        }
+        #btnPretend {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 200px;
+            padding: 12px;
+            background: linear-gradient(45deg, #ff416c, #ff4b2b);
+            border: none;
+            border-radius: 25px;
+            color: white;
+            font-weight: bold;
+            font-size: 16px;
+            box-shadow: 0 4px 15px rgba(255, 65, 108, 0.4);
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        #btnPretend:active {
+            transform: translateX(-50%) scale(0.95);
+        }
+        #msgBoard {
+            position: absolute;
+            top: 50px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            font-size: 14px;
+            color: #00f2fe;
+            font-weight: bold;
+            text-shadow: 1px 1px 2px #000;
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <div class="ui-layer">
+        <div id="scoreTxt">裝備: 0 / 10</div>
+        <div id="timerTxt">下車倒數: 60s</div>
+    </div>
+    <div id="msgBoard">總監正在一旁盯著你...</div>
+    <canvas id="gameCanvas" width="360" height="540"></canvas>
+    <button id="btnPretend">技能：假裝不出門！</button>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreTxt = document.getElementById('scoreTxt');
+const timerTxt = document.getElementById('timerTxt');
+const msgBoard = document.getElementById('msgBoard');
+const btnPretend = document.getElementById('btnPretend');
+
+// 遊戲狀態
+let score = 0;
+let timeLeft = 60;
+let gameOver = false;
+let gameWon = false;
+
+// 玩家屬性
+const player = {
+    x: 180,
+    y: 420,
+    width: 30,
+    height: 45,
+    speed: 5,
+    dx: 0,
+    isPretending: false,
+    pretendTimer: 0
+};
+
+// 總監（貓貓）屬性
+const director = {
+    x: 180,
+    y: 120,
+    radius: 25,
+    isChanting: false,
+    chantTimer: 0,
+    nextChantTime: 120 // 幀數
+};
+
+// 掉落物品陣列
+let items = [];
+const itemTypes = ['🔑 鑰匙', '🎧 耳機', '🎒 出門包'];
+
+// 初始化
+function init() {
+    // 綁定手機觸控與鍵盤事件
+    window.addEventListener('keydown', e => {
+        if (e.key === 'ArrowLeft') player.dx = -player.speed;
+        if (e.key === 'ArrowRight') player.dx = player.speed;
+    });
+    window.addEventListener('keyup', e => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') player.dx = 0;
+    });
+
+    // 手機點擊畫面的左右移動
+    canvas.addEventListener('touchstart', e => {
+        const touchX = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+        if (touchX < canvas.width / 2) player.dx = -player.speed;
+        else player.dx = player.speed;
+    });
+    canvas.addEventListener('touchend', () => player.dx = 0);
+
+    // 大招按鈕
+    btnPretend.addEventListener('click', () => {
+        if (!player.isPretending && !gameOver) {
+            player.isPretending = true;
+            player.pretendTimer = 90; // 維持 1.5 秒
+            msgBoard.innerText = "「算了，我今天不出門了。」";
+            msgBoard.style.color = "#4ffb00";
+        }
+    });
+
+    // 每秒計時器
+    const timerInterval = setInterval(() => {
+        if (!gameOver) {
+            timeLeft--;
+            timerTxt.innerText = `下車倒數: ${timeLeft}s`;
+            if (timeLeft <= 0) {
+                gameOver = true;
+                gameWon = score >= 10;
+                clearInterval(timerInterval);
+            }
+        } else {
+            clearInterval(timerInterval);
+        }
+    }, 1000);
+}
+
+// 產生裝備
+function spawnItem() {
+    if (Math.random() < 0.02 && items.length < 5) {
+        items.push({
+            x: Math.random() * (canvas.width - 40) + 20,
+            y: 0,
+            speed: Math.random() * 2 + 2,
+            text: itemTypes[Math.floor(Math.random() * itemTypes.length)],
+            visible: true
+        });
+    }
+}
+
+// 更新邏輯
+function update() {
+    if (gameOver) return;
+
+    // 1. 玩家移動（莫比烏斯環設定：左右無限循環）
+    player.x += player.dx;
+    if (player.x < 0) player.x = canvas.width;
+    if (player.x > canvas.width) player.x = 0;
+
+    // 大招冷卻處理
+    if (player.isPretending) {
+        player.pretendTimer--;
+        if (player.pretendTimer <= 0) {
+            player.isPretending = false;
+            msgBoard.innerText = "總監盯著你...";
+            msgBoard.style.color = "#00f2fe";
+        }
+    }
+
+    // 2. 總監貓貓 AI 詠唱演算法
+    director.nextChantTime--;
+    if (director.nextChantTime <= 0 && !director.isChanting && !player.isPretending) {
+        director.isChanting = true;
+        director.chantTimer = 120; // 詠唱 2 秒
+        msgBoard.innerText = "🐾 總監開始詠唱：喵嗚嗚嗚—— (秘法發動！)";
+        msgBoard.style.color = "#ff0055";
+    }
+
+    if (director.isChanting) {
+        director.chantTimer--;
+        // 如果玩家用大招，強行中斷總監詠唱
+        if (player.isPretending) {
+            director.isChanting = false;
+            director.nextChantTime = Math.random() * 150 + 150;
+        }
+        if (director.chantTimer <= 0) {
+            director.isChanting = false;
+            director.nextChantTime = Math.random() * 150 + 150;
+            msgBoard.innerText = "總監盯著你...";
+            msgBoard.style.color = "#00f2fe";
+        }
+    }
+
+    // 3. 物品更新與碰撞偵測
+    spawnItem();
+    items.forEach((item, index) => {
+        item.y += item.speed;
+
+        // 如果總監在詠唱，且玩家沒有假裝不出門 -> 物品進入隱形或位移技能
+        if (director.isChanting && !player.isPretending) {
+            item.visible = false;
+            if (Math.random() < 0.01) item.x = Math.random() * (canvas.width - 40) + 20; // 微位移
+        } else {
+            item.visible = true;
+        }
+
+        // 碰撞判定 (人類撿起裝備)
+        if (item.y > player.y && item.y < player.y + player.height &&
+            item.x > player.x - 20 && item.x < player.x + player.width) {
+            
+            if (item.visible) {
+                score++;
+                scoreTxt.innerText = `裝備: ${score} / 10`;
+            }
+            items.splice(index, 1);
+        }
+
+        // 漏接
+        if (item.y > canvas.height) {
+            items.splice(index, 1);
+        }
+    });
+
+    if (score >= 10 && timeLeft > 0) {
+        gameOver = true;
+        gameWon = true;
+    }
+}
+
+// 繪製畫面
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 繪製 Night Jazz 沉穩背景線條
+    ctx.strokeStyle = 'rgba(78, 84, 200, 0.2)';
+    ctx.lineWidth = 2;
+    for(let i=0; i<canvas.width; i+=40) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
+    }
+
+    // 1. 繪製總監貓貓
+    ctx.fillStyle = director.isChanting ? '#ff0055' : '#f5af19';
+    ctx.beginPath();
+    ctx.arc(director.x, director.y, director.radius, 0, Math.PI * 2);
+    ctx.fill();
+    // 貓耳
+    ctx.beginPath();
+    ctx.moveTo(director.x - 20, director.y - 15); ctx.lineTo(director.x - 25, director.y - 35); ctx.lineTo(director.x - 5, director.y - 23);
+    ctx.moveTo(director.x + 20, director.y - 15); ctx.lineTo(director.x + 25, director.y - 35); ctx.lineTo(director.x + 5, director.y - 23);
+    ctx.fillStyle = director.isChanting ? '#ff0055' : '#e65c00'; ctx.fill();
+    // 總監文字
+    ctx.fillStyle = '#fff'; ctx.font = '12px monospace'; ctx.fillText("【總監貓】", director.x - 30, director.y + 40);
+
+    // 2. 繪製玩家（人類）
+    ctx.fillStyle = player.isPretending ? '#4ffb00' : '#00f2fe';
+    ctx.fillRect(player.x, player.y, player.width, player.height);
+    // 襯衫防護罩視覺效果
+    if (player.isPretending) {
+        ctx.strokeStyle = '#4ffb00'; ctx.lineWidth = 3;
+        ctx.strokeRect(player.x - 5, player.y - 5, player.width + 10, player.height + 10);
+        ctx.fillStyle = '#000'; ctx.font = '10px sans-serif';
+        ctx.fillText("演戲中..", player.x - 5, player.y - 10);
+    } else {
+        ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif';
+        ctx.fillText("🚶 我", player.x + 5, player.y + 25);
+    }
+
+    // 3. 繪製掉落裝備
+    items.forEach(item => {
+        if (item.visible) {
+            ctx.font = '16px sans-serif';
+            ctx.fillText(item.text, item.x, item.y);
+        } else {
+            // 隱形時留下一點點微弱的魔力粒子
+            ctx.fillStyle = 'rgba(255, 0, 85, 0.3)';
+            ctx.fillRect(item.x + 10, item.y, 4, 4);
+        }
+    });
+
+    // 4. 結算畫面
+    if (gameOver) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center';
+        
+        if (gameWon) {
+            ctx.fillStyle = '#4ffb00';
+            ctx.fillText("🎉 突破結界！成功出門！", canvas.width / 2, canvas.height / 2);
+            ctx.font = '16px sans-serif';
+            ctx.fillStyle = '#fff';
+            ctx.fillText(`順利抵達捷運站！`, canvas.width / 2, canvas.height / 2 + 40);
+        } else {
+            ctx.fillStyle = '#ff0055';
+            ctx.fillText("歪邀！被困在莫比烏斯環了", canvas.width / 2, canvas.height / 2);
+            ctx.font = '16px sans-serif';
+            ctx.fillStyle = '#fff';
+            ctx.fillText("留在家裡陪總監聽 Jazz 吧！", canvas.width / 2, canvas.height / 2 + 40);
+        }
+    }
+}
+
+// 遊戲主迴圈
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+// 啟動
+init();
+loop();
+</script>
+
+</body>
+</html>
